@@ -79,7 +79,7 @@ function open() { $('login').hidden = true; $('out').hidden = false; load(); }
 async function load() {
   $('msg').textContent = 'Loading…';
   try {
-    const d = await api(`/Items?userId=${session.userId}&recursive=true&includeItemTypes=Photo,Video&sortBy=DateCreated&sortOrder=Descending&startIndex=${start}&limit=60`);
+    const d = await api(`/Items?userId=${session.userId}&recursive=true&includeItemTypes=Photo,Video,Movie,Episode&sortBy=DateCreated&sortOrder=Descending&startIndex=${start}&limit=60`);
     for (const item of d.Items) add(item);
     start += d.Items.length;
     $('more').hidden = start >= d.TotalRecordCount;
