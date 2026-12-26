@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Gallery</title>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:#eef1ef;--ink:#17231f;--line:#b9c4bf;--accent:#1f6f5c}
+@media(prefers-color-scheme:dark){:root{--bg:#121a18;--ink:#e4ebe8;--line:#34443e;--accent:#6fc7ae}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Fraunces,Georgia,serif}
+header{display:flex;justify-content:space-between;align-items:center;padding:16px}
+h1{margin:0;font-weight:600}
+input,button{font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink)}
+button{cursor:pointer;border-color:var(--accent)}
+form{display:grid;gap:10px;max-width:320px;margin:10vh auto;padding:16px}
+[hidden]{display:none!important}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;padding:0 6px}
+.tile{position:relative;padding:0;border:0;aspect-ratio:1}
+.tile img{width:100%;height:100%;object-fit:cover;display:block}
+.tile.video::after{content:"▶";position:absolute;right:8px;bottom:6px;color:#fff;text-shadow:0 0 4px #000}
+#more{display:block;margin:20px auto}
+#msg{text-align:center;padding:0 16px}
+dialog{border:0;padding:8px;background:#000;max-width:96vw}
+dialog img,dialog video{display:block;max-width:92vw;max-height:80vh}
+dialog button{margin-top:8px;background:#000;color:#fff}
+::backdrop{background:#000d}
+</style>
+</head>
+<body>
+<header><h1>My Gallery</h1><button id="out" hidden>Sign out</button></header>
+<form id="login">
+  <input id="server" type="url" placeholder="https://laptop.your-tailnet.ts.net" required>
+  <input id="user" placeholder="Jellyfin username" required>
+  <input id="pass" type="password" placeholder="Password">
+  <button>Sign in</button>
+</form>
+<p id="msg" role="status"></p>
+<main id="grid"></main>
+<button id="more" hidden>Show more</button>
+<dialog id="view"><div id="stage"></div><button id="close">Close</button></dialog>
+<script>
+// Optional: put your Funnel address here so nobody has to type it
+const SERVER = "my-laptop.tailab890d.ts.net";
+const $ = id => document.getElementById(id);
+// Each phone gets its own ID so one sign-in doesn't end another
+function deviceId() {
+  try {
+    let d = localStorage.getItem('dev');
+    if (!d) { d = 'g' + Date.now() + Math.random().toString(36).slice(2); localStorage.setItem('dev', d); }
+    return d;
+  } catch { return 'gallery-' + Math.random().toString(36).slice(2); }
+}
+const CLIENT = `MediaBrowser Client="Gallery", Device="Web", DeviceId="${deviceId()}", Version="1.0"`;
+let session = null, start = 0;
+try { session = JSON.parse(localStorage.getItem('jf')); } catch {}
+if (SERVER) { $('server').value = SERVER; $('server').hidden = true; }
+
+async function api(path, opts = {}) {
+  const auth = CLIENT + (session.token ? `, Token="${session.token}"` : '');
+  const r = await fetch(session.server + path, {...opts, headers:{Authorization:auth,'Content-Type':'application/json'}});
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+$('login').onsubmit = async e => {
+  e.preventDefault();
+  $('msg').textContent = 'Signing in…';
+  session = {server: $('server').value.replace(/\/+$/, '')};
+  try {
+    const d = await api('/Users/AuthenticateByName', {method:'POST', body:JSON.stringify({Username:$('user').value, Pw:$('pass').value})});
+    session.token = d.AccessToken; session.userId = d.User.Id;
+    try { localStorage.setItem('jf', JSON.stringify(session)); } catch {}
+    open();
+  } catch (err) {
+    $('msg').textContent = err.message === '401' ? 'Wrong username or password.' : 'Can’t reach the server. Check the address and that the laptop is on.';
+  }
+};
+function open() { $('login').hidden = true; $('out').hidden = false; load(); }
+async function load() {
+  $('msg').textContent = 'Loading…';
+  try {
+    const d = await api(`/Items?userId=${session.userId}&recursive=true&includeItemTypes=Photo,Video&sortBy=DateCreated&sortOrder=Descending&startIndex=${start}&limit=60`);
+    for (const item of d.Items) add(item);
+    start += d.Items.length;
+    $('more').hidden = start >= d.TotalRecordCount;
+    $('msg').textContent = d.TotalRecordCount ? '' : 'No photos or videos yet. Add some to your Jellyfin library.';
+  } catch (err) {
+    $('msg').textContent = 'Couldn’t load the gallery. Refresh, or sign out and in again.';
+  }
+}
+const image = (id, w) => `${session.server}/Items/${id}/Images/Primary?maxWidth=${w}&quality=85`;
+function add(item) {
+  const b = document.createElement('button');
+  b.className = 'tile' + (item.Type === 'Video' ? ' video' : '');
+  b.setAttribute('aria-label', item.Name);
+  const img = new Image();
+  img.loading = 'lazy'; img.alt = ''; img.src = image(item.Id, 400);
+  b.append(img);
+  b.onclick = () => show(item);
+  $('grid').append(b);
+}
+function show(item) {
+  let el;
+  if (item.Type === 'Video') {
+    const base = `${session.server}/Videos/${item.Id}`;
+    el = document.createElement('video');
+    el.controls = el.autoplay = el.playsInline = true;
+    el.src = `${base}/stream?static=true&ApiKey=${session.token}`;
+    // If the phone can't play the original, ask Jellyfin to convert it
+    el.onerror = () => { el.onerror = null; el.src = `${base}/stream.mp4?mediaSourceId=${item.Id}&videoCodec=h264&audioCodec=aac&ApiKey=${session.token}`; };
+  } else {
+    el = new Image(); el.alt = item.Name; el.src = image(item.Id, 1600);
+  }
+  $('stage').replaceChildren(el);
+  $('view').showModal();
+}
+$('close').onclick = () => $('view').close();
+$('view').onclose = () => $('stage').replaceChildren();
+$('more').onclick = load;
+$('out').onclick = () => { try { localStorage.removeItem('jf'); } catch {} location.reload(); };
+// NFC link ending in #u=name&p=password signs in automatically
+const tag = new URLSearchParams(location.hash.slice(1));
+if (SERVER && tag.get('u')) {
+  $('server').value = SERVER;
+  $('user').value = tag.get('u');
+  $('pass').value = tag.get('p') || '';
+  $('login').requestSubmit();
+} else if (session?.token) open();
+</script>
+</body>
+</html>
